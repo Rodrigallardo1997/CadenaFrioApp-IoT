@@ -22,12 +22,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import cl.inacap.cadenafrio.bluetooth.BluetoothSppManager
 import cl.inacap.cadenafrio.data.FirebaseRepository
-import cl.inacap.cadenafrio.data.OfflineSyncBuffer
 import cl.inacap.cadenafrio.model.EstadoCadenaFrio
 import cl.inacap.cadenafrio.model.Telemetria
-import cl.inacap.cadenafrio.security.SeguridadIso27400
 
-// Pantalla para conectar por Bluetooth de forma local (HC-05 o ESP32)
+// Pantalla para conectar por Bluetooth SPP local (Arduino Uno + HC-05)
 @SuppressLint("MissingPermission")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,7 +36,6 @@ fun BluetoothScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val btManager = remember { BluetoothSppManager(context) }
-    val offlineBuffer = remember { OfflineSyncBuffer(context) }
 
     val permisosRequeridos = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -58,10 +55,10 @@ fun BluetoothScreen(
 
     var dispositivos by remember { mutableStateOf<List<BluetoothDevice>>(emptyList()) }
     var conectado by remember { mutableStateOf(false) }
-    var mensajeEstado by remember { mutableStateOf("Selecciona un dispositivo HC-05 / ESP32") }
+    var mensajeEstado by remember { mutableStateOf("Selecciona el modulo HC-05 (Arduino Uno)") }
     var telemetriaLocal by remember { mutableStateOf<Telemetria?>(null) }
     var reenviarAFirebase by remember { mutableStateOf(false) }
-    var pendientesOffline by remember { mutableIntStateOf(offlineBuffer.cantidadPendientes()) }
+    val pendientesOffline = repo.pendientes
     var avisoSync by remember { mutableStateOf<String?>(null) }
 
     val launcherPermisos = rememberLauncherForActivityResult(
@@ -111,6 +108,11 @@ fun BluetoothScreen(
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text(mensajeEstado, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "SQLite local: ${repo.registrosSqlite} reg. | Cola pendiente: $pendientesOffline | ${if (repo.conectadoFirebase) "Firebase en linea" else "Sin enlace Firebase"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         telemetriaLocal?.let { t ->
                             val eval = EstadoCadenaFrio.evaluar(t.temperatura, t.puertaAbierta)
                             Spacer(Modifier.height(6.dp))
@@ -129,23 +131,44 @@ fun BluetoothScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
-                            onClick = { btManager.enviarComando("CMD:SILENCIO", scope) {} },
+                            onClick = {
+                                btManager.enviarComando("CMD:SILENCIO", scope) { ok ->
+                                    avisoSync = if (ok) {
+                                        "Enviado por Bluetooth local (CMD:SILENCIO). Falta confirmar respuesta fisica en el Arduino Uno."
+                                    } else {
+                                        "No se pudo enviar CMD:SILENCIO por Bluetooth."
+                                    }
+                                }
+                            },
                             enabled = rol.puedeSilenciarAlarma,
                             modifier = Modifier.weight(1f)
                         ) { Text("Silenciar") }
                         OutlinedButton(
-                            onClick = { btManager.enviarComando("CMD:TEST", scope) {} },
+                            onClick = {
+                                btManager.enviarComando("CMD:AUTO", scope) { ok ->
+                                    avisoSync = if (ok) {
+                                        "Enviado por Bluetooth local (CMD:AUTO). Falta confirmar respuesta fisica en el Arduino Uno."
+                                    } else {
+                                        "No se pudo enviar CMD:AUTO por Bluetooth."
+                                    }
+                                }
+                            },
+                            enabled = rol.puedeEjecutarTestYAuto,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Auto") }
+                        OutlinedButton(
+                            onClick = {
+                                btManager.enviarComando("CMD:TEST", scope) { ok ->
+                                    avisoSync = if (ok) {
+                                        "Enviado por Bluetooth local (CMD:TEST). Falta confirmar respuesta fisica en el Arduino Uno."
+                                    } else {
+                                        "No se pudo enviar CMD:TEST por Bluetooth."
+                                    }
+                                }
+                            },
                             enabled = rol.puedeEjecutarTestYAuto,
                             modifier = Modifier.weight(1f)
                         ) { Text("Test") }
-                        OutlinedButton(
-                            onClick = {
-                                btManager.desconectar()
-                                conectado = false
-                                mensajeEstado = "Desconectado"
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Salir") }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -154,21 +177,37 @@ fun BluetoothScreen(
                         OutlinedButton(
                             onClick = {
                                 btManager.enviarComando("CMD:SYNC", scope) { ok ->
-                                    avisoSync = if (ok) "Solicitando buffer offline del Arduino..." else "No se pudo enviar CMD:SYNC"
+                                    avisoSync = if (ok) {
+                                        "Enviado por Bluetooth local (CMD:SYNC). Esperando trama del buffer del Arduino Uno."
+                                    } else {
+                                        "No se pudo enviar CMD:SYNC por Bluetooth."
+                                    }
                                 }
                             },
                             enabled = rol.puedeEjecutarTestYAuto,
                             modifier = Modifier.weight(1f)
-                        ) { Text("Sync Arduino") }
+                        ) { Text("Sync") }
                         OutlinedButton(
                             onClick = {
                                 btManager.enviarComando("CMD:ECO", scope) { ok ->
-                                    avisoSync = if (ok) "Modo ahorro de energia (CMD:ECO) alternado." else "Error al enviar CMD:ECO"
+                                    avisoSync = if (ok) {
+                                        "Enviado por Bluetooth local (CMD:ECO). Falta confirmar cambio de modo en el Arduino Uno."
+                                    } else {
+                                        "No se pudo enviar CMD:ECO por Bluetooth."
+                                    }
                                 }
                             },
                             enabled = rol.puedeEjecutarTestYAuto,
                             modifier = Modifier.weight(1f)
-                        ) { Text("Modo Eco") }
+                        ) { Text("Eco") }
+                        OutlinedButton(
+                            onClick = {
+                                btManager.desconectar()
+                                conectado = false
+                                mensajeEstado = "Desconectado"
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Salir") }
                     }
                 }
 
@@ -190,10 +229,8 @@ fun BluetoothScreen(
                             )
                             TextButton(
                                 onClick = {
-                                    offlineBuffer.sincronizarSiHayRed(context, repo) { cant ->
-                                        pendientesOffline = offlineBuffer.cantidadPendientes()
-                                        avisoSync = "Sincronizadas $cant lectura(s) con Firebase."
-                                    }
+                                    repo.sincronizar()
+                                    avisoSync = "Reintento solicitado. El contador baja al confirmar Firebase."
                                 }
                             ) { Text("Subir") }
                         }
@@ -231,17 +268,8 @@ fun BluetoothScreen(
                                     },
                                     onTelemetria = { t ->
                                         telemetriaLocal = t
-                                        if (reenviarAFirebase) {
-                                            if (SeguridadIso27400.hayConexionRed(context)) {
-                                                offlineBuffer.sincronizarSiHayRed(context, repo) { cant ->
-                                                    avisoSync = "Sincronizadas $cant lectura(s) offline."
-                                                }
-                                                repo.publicarTelemetria(t.temperatura, t.puertaAbierta, t.origen) {}
-                                                pendientesOffline = offlineBuffer.cantidadPendientes()
-                                            } else {
-                                                offlineBuffer.guardarPendiente(t)
-                                                pendientesOffline = offlineBuffer.cantidadPendientes()
-                                            }
+                                        if (reenviarAFirebase && !repo.recibirBluetooth(t)) {
+                                            avisoSync = "No se pudo guardar la lectura. Revisa permisos y espacio local."
                                         }
                                     }
                                 )

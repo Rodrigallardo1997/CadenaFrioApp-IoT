@@ -50,7 +50,7 @@ class CadenaFrioTest {
     }
 
     @Test
-    fun testRangoSensorTmp36() {
+    fun testRangoSensorFisico() {
         assertFalse(SeguridadIso27400.esTemperaturaPlausible(-45.0))
         assertFalse(SeguridadIso27400.esTemperaturaPlausible(130.0))
         assertTrue(SeguridadIso27400.esTemperaturaPlausible(4.5))
@@ -104,7 +104,8 @@ class CadenaFrioTest {
         val chk = SeguridadIso27400.calcularChecksumXor(cuerpo)
         assertEquals(cuerpo, SeguridadIso27400.verificarTramaSerialSegura("$cuerpo*$chk"))
         assertNull(SeguridadIso27400.verificarTramaSerialSegura("$cuerpo*FF"))
-        assertEquals(cuerpo, SeguridadIso27400.verificarTramaSerialSegura(cuerpo))
+        assertNull(SeguridadIso27400.verificarTramaSerialSegura(cuerpo))
+        assertEquals("08", chk)
     }
 
     @Test
@@ -129,6 +130,42 @@ class CadenaFrioTest {
         assertFalse(RolUsuario.SUPERVISOR.puedeGestionarUsuarios)
         assertFalse(RolUsuario.OPERADOR.puedeGestionarUsuarios)
         assertFalse(RolUsuario.TECNICO_IOT.puedeGestionarUsuarios)
-        assertEquals(RolUsuario.ADMIN, RolUsuario.inferirPorEmail("admin@inacapmail.cl"))
+        assertEquals(RolUsuario.ADMIN, RolUsuario.desdePerfil("ADMIN"))
+        assertNull(RolUsuario.desdePerfil("admin@inacapmail.cl"))
+        assertNull(RolUsuario.desdePerfil(null))
+    }
+
+    @Test
+    fun testRechazaComandosIncompatiblesConArduinoUno() {
+        val comandosNoSoportados = listOf(
+            "CMD:PUERTA_ABRIR",
+            "CMD:PUERTA_CERRAR",
+            "CMD:VENT_ON",
+            "CMD:VENT_OFF",
+            "CMD:VENT_AUTO"
+        )
+        for (cmd in comandosNoSoportados) {
+            assertFalse(SeguridadIso27400.esComandoValido(cmd))
+            for (rol in RolUsuario.entries) {
+                assertFalse(SeguridadIso27400.tienePermisoComando(rol, cmd))
+            }
+        }
+        // Comandos reales del firmware nodo_fisico_bt_usb.ino
+        assertTrue(SeguridadIso27400.tienePermisoComando(RolUsuario.ADMIN, "CMD:SILENCIO"))
+        assertTrue(SeguridadIso27400.tienePermisoComando(RolUsuario.ADMIN, "CMD:AUTO"))
+        assertTrue(SeguridadIso27400.tienePermisoComando(RolUsuario.ADMIN, "CMD:TEST"))
+        assertTrue(SeguridadIso27400.tienePermisoComando(RolUsuario.ADMIN, "CMD:ECO"))
+        assertTrue(SeguridadIso27400.tienePermisoComando(RolUsuario.ADMIN, "CMD:SYNC"))
+    }
+
+    @Test
+    fun testSinDatosFalsosAlIniciar() {
+        val repo = cl.inacap.cadenafrio.data.FirebaseRepository(null)
+        assertEquals(0, repo.contarRegistrosSqlite())
+        assertEquals(0, repo.pendientes)
+        assertFalse(repo.conectadoFirebase)
+        var publicado = true
+        repo.publicarTelemetria(5.0, false, "Android-Emisor-WiFi") { ok -> publicado = ok }
+        assertFalse(publicado)
     }
 }

@@ -71,7 +71,7 @@ fun LoginScreen(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Monitoreo y Control de Almacenes Biomedicos",
+                text = "Monitoreo y Control de Almacenes Biomedicos · v1.1 (Arduino Uno + HC-05)",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

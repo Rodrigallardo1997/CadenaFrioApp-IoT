@@ -1,30 +1,88 @@
 {
   "rules": {
     "cadena_frio": {
-      ".read": "auth != null",
       "usuarios": {
         "directorio": {
-          ".read": "auth != null",
-          ".write": "auth != null"
+          ".read": "auth != null && root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN'",
+          ".write": "auth != null && root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN'"
         },
         "$uid": {
           ".read": "auth != null && auth.uid == $uid",
-          ".write": "auth != null && auth.uid == $uid",
+          ".write": "auth != null && root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN'",
           ".validate": "newData.hasChildren(['email', 'rol', 'actualizadoEn']) && (newData.child('rol').val() == 'ADMIN' || newData.child('rol').val() == 'SUPERVISOR' || newData.child('rol').val() == 'OPERADOR' || newData.child('rol').val() == 'TECNICO_IOT')"
         }
       },
       "actual": {
-        ".write": "auth != null && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'TECNICO_IOT')",
-        ".validate": "newData.hasChildren(['temperatura', 'puertaAbierta', 'estado', 'timestamp', 'firmaIntegridad']) && newData.child('temperatura').isNumber() && newData.child('temperatura').val() >= -40 && newData.child('temperatura').val() <= 125",
+        ".validate": "newData.hasChildren(['temperatura', 'puertaAbierta', 'estado', 'timestamp']) && newData.child('temperatura').isNumber() && newData.child('temperatura').val() >= -40 && newData.child('temperatura').val() <= 150",
         "comandoActivo": {
-          ".write": "auth != null && ((newData.val() == 'CMD:SILENCIO' && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR')) || ((newData.val() == 'CMD:AUTO' || newData.val() == 'CMD:TEST' || newData.val() == 'CMD:ECO' || newData.val() == 'CMD:SYNC') && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'TECNICO_IOT')))",
-          ".validate": "newData.isString() && (newData.val() == 'CMD:SILENCIO' || newData.val() == 'CMD:AUTO' || newData.val() == 'CMD:TEST' || newData.val() == 'CMD:ECO' || newData.val() == 'CMD:SYNC' || newData.val() == 'AUTO')"
-        }
+          ".write": "auth != null && (((newData.val() == 'CMD:PUERTA_ABRIR' || newData.val() == 'CMD:PUERTA_CERRAR' || newData.val() == 'CMD:VENT_ON' || newData.val() == 'CMD:VENT_OFF' || newData.val() == 'CMD:VENT_AUTO') && root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN') || (newData.val() == 'CMD:SILENCIO' && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR')) || ((newData.val() == 'CMD:AUTO' || newData.val() == 'CMD:TEST' || newData.val() == 'CMD:ECO' || newData.val() == 'CMD:SYNC') && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'TECNICO_IOT')))",
+          ".validate": "newData.isString() && (newData.val() == 'CMD:SILENCIO' || newData.val() == 'CMD:AUTO' || newData.val() == 'CMD:TEST' || newData.val() == 'CMD:ECO' || newData.val() == 'CMD:SYNC' || newData.val() == 'CMD:PUERTA_ABRIR' || newData.val() == 'CMD:PUERTA_CERRAR' || newData.val() == 'CMD:VENT_ON' || newData.val() == 'CMD:VENT_OFF' || newData.val() == 'CMD:VENT_AUTO' || newData.val() == 'AUTO')"
+        },
+        "temperatura": {
+          ".write": "auth != null && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'TECNICO_IOT')"
+        },
+        "puertaAbierta": {
+          ".write": "auth != null && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'TECNICO_IOT')"
+        },
+        "estado": {
+          ".write": "auth != null && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'TECNICO_IOT')"
+        },
+        "timestamp": {
+          ".write": "auth != null && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'TECNICO_IOT')"
+        },
+        "origen": {
+          ".write": "auth != null && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'TECNICO_IOT')"
+        },
+        "firmaIntegridad": {
+          ".write": "auth != null && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'TECNICO_IOT')"
+        },
+        "ultimoOperadorComando": {
+          ".write": "auth != null && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'TECNICO_IOT')"
+        },
+        "ventiladorActivo": {
+          ".write": "auth != null && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'TECNICO_IOT')"
+        },
+        "modoVentilador": {
+          ".write": "auth != null && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'TECNICO_IOT')"
+        },
+        "puertaActuadorAbierta": {
+          ".write": "auth != null && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'TECNICO_IOT')"
+        },
+        ".read": "auth != null"
       },
       "historial": {
         "$eventoId": {
-          ".write": "auth != null && !data.exists() && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'TECNICO_IOT')",
-          ".validate": "newData.hasChildren(['temperatura', 'puertaAbierta', 'estado', 'origen', 'timestamp']) && newData.child('temperatura').isNumber() && newData.child('temperatura').val() >= -40 && newData.child('temperatura').val() <= 125"
+          ".write": "auth != null && (!data.exists() || (newData.exists() && newData.child('id').val() == data.child('id').val() && newData.child('temperatura').val() == data.child('temperatura').val() && newData.child('puertaAbierta').val() == data.child('puertaAbierta').val() && newData.child('estado').val() == data.child('estado').val() && newData.child('origen').val() == data.child('origen').val() && newData.child('timestamp').val() == data.child('timestamp').val())) && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'TECNICO_IOT')",
+          ".validate": "newData.hasChildren(['temperatura', 'puertaAbierta', 'estado', 'origen', 'timestamp']) && newData.child('temperatura').isNumber() && newData.child('temperatura').val() >= -40 && newData.child('temperatura').val() <= 150",
+          "id": {
+            ".validate": true
+          },
+          "temperatura": {
+            ".validate": true
+          },
+          "puertaAbierta": {
+            ".validate": true
+          },
+          "estado": {
+            ".validate": true
+          },
+          "origen": {
+            ".validate": true
+          },
+          "timestamp": {
+            ".validate": true
+          },
+          "$otro": {
+            ".validate": false
+          }
+        },
+        ".read": "auth != null"
+      },
+      "logs": {
+        ".read": "auth != null",
+        "$logId": {
+          ".write": "auth != null && (root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'ADMIN' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'SUPERVISOR' || root.child('cadena_frio/usuarios/' + auth.uid + '/rol').val() == 'TECNICO_IOT') && !data.exists()",
+          ".validate": "newData.hasChildren(['tipo', 'detalle', 'timestamp'])"
         }
       }
     }

@@ -9,17 +9,19 @@ enum class RolUsuario(
     val puedeEjecutarTestYAuto: Boolean,
     val puedeUsarBluetooth: Boolean,
     val puedeUsarEmisor: Boolean,
-    val puedeGestionarUsuarios: Boolean = false
+    val puedeGestionarUsuarios: Boolean = false,
+    val puedeControlarPuertaYVentilador: Boolean = false
 ) {
     ADMIN(
         etiqueta = "ADMIN",
-        descripcionPermisos = "Administrador: control total, creacion de usuarios/admins y desbloqueo de cuentas",
+        descripcionPermisos = "Administrador: control total de alertas, pruebas, Bluetooth, creacion de usuarios y desbloqueo",
         emailDemo = "admin@inacapmail.cl",
         puedeSilenciarAlarma = true,
         puedeEjecutarTestYAuto = true,
         puedeUsarBluetooth = true,
         puedeUsarEmisor = true,
-        puedeGestionarUsuarios = true
+        puedeGestionarUsuarios = true,
+        puedeControlarPuertaYVentilador = false
     ),
     SUPERVISOR(
         etiqueta = "SUPERVISOR",
@@ -53,18 +55,7 @@ enum class RolUsuario(
     );
 
     companion object {
-        fun inferirPorEmail(email: String): RolUsuario {
-            val correo = email.trim().lowercase()
-            return if (correo.startsWith("admin")) {
-                ADMIN
-            } else if (correo.startsWith("supervisor")) {
-                SUPERVISOR
-            } else if (correo.startsWith("tecnico") || correo.startsWith("iot")) {
-                TECNICO_IOT
-            } else {
-                OPERADOR
-            }
-        }
+        fun desdePerfil(rol: String?): RolUsuario? = values().firstOrNull { it.name == rol }
     }
 }
 
@@ -72,6 +63,9 @@ enum class RolUsuario(
 data class Telemetria(
     val temperatura: Double = 5.0,
     val puertaAbierta: Boolean = false,
+    val puertaActuadorAbierta: Boolean = false,
+    val ventiladorActivo: Boolean = false,
+    val modoVentilador: String = "AUTO",
     val estado: String = "NORMAL",
     val comandoActivo: String = "AUTO",
     val origen: String = "Nodo-WiFi",

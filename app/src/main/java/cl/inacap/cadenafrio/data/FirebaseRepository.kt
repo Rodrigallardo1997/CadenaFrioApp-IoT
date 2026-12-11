@@ -1,5 +1,8 @@
 package cl.inacap.cadenafrio.data
 
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import cl.inacap.cadenafrio.model.EstadoCadenaFrio
 import cl.inacap.cadenafrio.model.EventoHistorial
 import cl.inacap.cadenafrio.model.RolUsuario
@@ -21,9 +24,10 @@ data class CuentaRegistrada(
     var intentosFallidos: Int = 0
 )
 
-// Clase para manejar la conexion con Firebase Auth y Realtime Database
-class FirebaseRepository {
+// Clase para manejar la conexion con Firebase Auth, Realtime Database y SQLite local
+class FirebaseRepository(context: Context? = null) {
 
+    private val localDb: LocalDatabaseHelper? = context?.let { LocalDatabaseHelper(it) }
     private var auth: FirebaseAuth? = null
     private var db: FirebaseDatabase? = null
 
@@ -38,8 +42,8 @@ class FirebaseRepository {
     }
 
     private val refActual = db?.getReference("cadena_frio/actual")
-    private val refComando = db?.getReference("cadena_frio/actual/comandoActivo")
     private val refHistorial = db?.getReference("cadena_frio/historial")
+    private val refLogs = db?.getReference("cadena_frio/logs")
     private val refUsuarios = db?.getReference("cadena_frio/usuarios")
 
     // Cuentas de los 4 perfiles con sus hashes PBKDF2 (incluyendo ADMIN)
@@ -73,47 +77,11 @@ class FirebaseRepository {
     private var emailSesionLocal: String? = null
     private var rolSesionActual: RolUsuario = RolUsuario.OPERADOR
 
-    private val tsInicial = System.currentTimeMillis()
-    private var telemetriaLocal = Telemetria(
-        temperatura = 4.6,
-        puertaAbierta = false,
-        estado = EstadoCadenaFrio.Normal.etiqueta,
-        comandoActivo = "AUTO",
-        origen = "NODO_ARDUINO_WIFI",
-        timestamp = tsInicial,
-        firmaIntegridad = SeguridadIso27400.generarFirmaIntegridad(4.6, false, tsInicial),
-        ultimoOperadorComando = "supervisor@inacapmail.cl (SUPERVISOR)"
-    )
+    private var telemetriaLocal = Telemetria(timestamp = 0L, origen = "Sin lecturas", estado = "SIN DATOS")
+    private val historialLocal = mutableListOf<EventoHistorial>()
 
-    private val historialLocal = mutableListOf(
-        EventoHistorial(
-            id = "evt-1",
-            temperatura = 4.6,
-            puertaAbierta = false,
-            estado = EstadoCadenaFrio.Normal.etiqueta,
-            origen = "NODO_ARDUINO_WIFI",
-            timestamp = System.currentTimeMillis() - 180000L
-        ),
-        EventoHistorial(
-            id = "evt-2",
-            temperatura = 8.4,
-            puertaAbierta = true,
-            estado = EstadoCadenaFrio.Sobretemperatura.etiqueta,
-            origen = "NODO_ARDUINO_WIFI",
-            timestamp = System.currentTimeMillis() - 600000L
-        ),
-        EventoHistorial(
-            id = "evt-3",
-            temperatura = 1.5,
-            puertaAbierta = false,
-            estado = EstadoCadenaFrio.Congelamiento.etiqueta,
-            origen = "NODO_ARDUINO_WIFI",
-            timestamp = System.currentTimeMillis() - 1200000L
-        )
-    )
-
-    private val observadoresActualLocal = mutableListOf<(Telemetria) -> Unit>()
-    private val observadoresHistorialLocal = mutableListOf<(List<EventoHistorial>) -> Unit>()
+    private val observadoresActualLocal = mutableMapOf<ValueEventListener, (Telemetria) -> Unit>()
+    private val observadoresHistorialLocal = mutableMapOf<ValueEventListener, (List<EventoHistorial>) -> Unit>()
 
     fun usuarioActualEmail(): String? = emailSesionLocal ?: auth?.currentUser?.email
 
@@ -176,10 +144,7 @@ class FirebaseRepository {
 
             try {
                 auth?.signInWithEmailAndPassword(correoLimpio, password)?.addOnSuccessListener { res ->
-                    val uid = res.user?.uid
-                    if (uid != null) {
-                        sincronizarRolEnFirebase(uid, correoLimpio, cuentaLocal.rol)
-                    }
+                    if (res.user != null) sincronizar()
                 }
             } catch (e: Exception) {
                 // Continua con la sesion validada
@@ -198,14 +163,26 @@ class FirebaseRepository {
         firebaseAuth.signInWithEmailAndPassword(correoLimpio, password)
             .addOnSuccessListener { res ->
                 SeguridadIso27400.reiniciarIntentosLogin()
-                val rolInferido = RolUsuario.inferirPorEmail(correoLimpio)
-                emailSesionLocal = correoLimpio
-                rolSesionActual = rolInferido
                 val uid = res.user?.uid
-                if (uid != null) {
-                    sincronizarRolEnFirebase(uid, correoLimpio, rolInferido)
+                val perfil = uid?.let { refUsuarios?.child(it)?.child("rol") }
+                if (perfil == null) {
+                    firebaseAuth.signOut()
+                    onError("No se pudo verificar el perfil.")
+                    return@addOnSuccessListener
                 }
-                onExito(rolInferido)
+                perfil.get().addOnCompleteListener { tarea ->
+                    val nombre = if (tarea.isSuccessful) tarea.result.value as? String else null
+                    val rol = RolUsuario.desdePerfil(nombre)
+                    if (rol == null || firebaseAuth.currentUser?.uid != uid) {
+                        if (firebaseAuth.currentUser?.uid == uid) firebaseAuth.signOut()
+                        onError("Se necesita un perfil autorizado en Firebase.")
+                    } else {
+                        emailSesionLocal = correoLimpio
+                        rolSesionActual = rol
+                        sincronizar()
+                        onExito(rol)
+                    }
+                }
             }
             .addOnFailureListener {
                 val msgFallo = SeguridadIso27400.registrarFalloCredenciales(
@@ -259,34 +236,25 @@ class FirebaseRepository {
         onExito("Contrasena actualizada correctamente para $correo.")
     }
 
-    private fun sincronizarRolEnFirebase(uid: String, email: String, rol: RolUsuario) {
-        try {
-            val datosPerfil = mapOf(
-                "email" to email,
-                "rol" to rol.name,
-                "actualizadoEn" to System.currentTimeMillis()
-            )
-            refUsuarios?.child(uid)?.setValue(datosPerfil)
-        } catch (e: Exception) {
-            // Error de red al guardar perfil
-        }
-    }
-
     fun observarTelemetriaActual(onCambio: (Telemetria) -> Unit): ValueEventListener {
-        observadoresActualLocal.add(onCambio)
         onCambio(telemetriaLocal)
 
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 val telemetria = snapshot.getValue(Telemetria::class.java)
-                if (telemetria != null && SeguridadIso27400.esTemperaturaPlausible(telemetria.temperatura)) {
+                if (telemetria != null &&
+                    telemetria.timestamp > 0L &&
+                    SeguridadIso27400.esTemperaturaPlausible(telemetria.temperatura)
+                ) {
                     telemetriaLocal = telemetria
+                    try { localDb?.guardarUltimaTelemetria(telemetria) } catch (_: Exception) {}
                     onCambio(telemetria)
                 }
             }
 
             override fun onCancelled(error: DatabaseError) {}
         }
+        observadoresActualLocal[listener] = onCambio
         try {
             refActual?.addValueEventListener(listener)
         } catch (e: Exception) {}
@@ -294,13 +262,13 @@ class FirebaseRepository {
     }
 
     fun removerObservadorActual(listener: ValueEventListener) {
+        observadoresActualLocal.remove(listener)
         try {
             refActual?.removeEventListener(listener)
         } catch (e: Exception) {}
     }
 
     fun observarHistorial(onCambio: (List<EventoHistorial>) -> Unit): ValueEventListener {
-        observadoresHistorialLocal.add(onCambio)
         onCambio(historialLocal.sortedByDescending { it.timestamp })
 
         val listener = object : ValueEventListener {
@@ -308,24 +276,31 @@ class FirebaseRepository {
                 val lista = mutableListOf<EventoHistorial>()
                 for (hijo in snapshot.children) {
                     val item = hijo.getValue(EventoHistorial::class.java)
-                    if (item != null) {
+                    if (item != null && item.timestamp > 0L) {
                         lista.add(item.copy(id = hijo.key ?: ""))
                     }
                 }
                 if (lista.isNotEmpty()) {
-                    onCambio(lista.sortedByDescending { it.timestamp })
+                    val combinada = (lista + historialLocal).distinctBy { it.id }.sortedByDescending { it.timestamp }.take(100)
+                    historialLocal.clear()
+                    historialLocal.addAll(combinada)
+                    try { localDb?.guardarLote(lista) } catch (_: Exception) {}
+                    registrosSqlite = contarRegistrosSqlite()
+                    onCambio(combinada)
                 }
             }
 
             override fun onCancelled(error: DatabaseError) {}
         }
+        observadoresHistorialLocal[listener] = onCambio
         try {
-            refHistorial?.limitToLast(30)?.addValueEventListener(listener)
+            refHistorial?.limitToLast(50)?.addValueEventListener(listener)
         } catch (e: Exception) {}
         return listener
     }
 
     fun removerObservadorHistorial(listener: ValueEventListener) {
+        observadoresHistorialLocal.remove(listener)
         try {
             refHistorial?.removeEventListener(listener)
         } catch (e: Exception) {}
@@ -354,28 +329,23 @@ class FirebaseRepository {
         }
 
         val ahora = System.currentTimeMillis()
-        val autor = "${usuarioActualEmail() ?: "Usuario"} (${rolSesionActual.etiqueta})"
-        val nuevaFirma = SeguridadIso27400.generarFirmaIntegridad(
-            telemetriaLocal.temperatura,
-            telemetriaLocal.puertaAbierta,
-            ahora
-        )
-
-        telemetriaLocal = telemetriaLocal.copy(
-            comandoActivo = comando,
-            timestamp = ahora,
-            firmaIntegridad = nuevaFirma,
-            ultimoOperadorComando = autor
-        )
-        for (obs in observadoresActualLocal) {
-            obs(telemetriaLocal)
+        val autor = rolSesionActual.etiqueta
+        val raiz = db?.getReference("cadena_frio")
+        val id = refLogs?.push()?.key
+        if (!conectado || raiz == null || id == null || auth?.currentUser?.email?.equals(emailSesionLocal, true) != true) {
+            onResultado(false, "Sin sesion conectada a Firebase. Orden no enviada.")
+            return
         }
-        onResultado(true, "Comando $comando enviado (${rolSesionActual.etiqueta})")
-
-        try {
-            refComando?.setValue(comando)
-            refActual?.child("ultimoOperadorComando")?.setValue(autor)
-        } catch (e: Exception) {}
+        val cambios = mapOf<String, Any>(
+            "actual/comandoActivo" to comando,
+            "actual/ultimoOperadorComando" to autor,
+            "logs/$id" to mapOf("tipo" to "COMANDO_APP", "detalle" to comando,
+                "origen" to rolSesionActual.name, "timestamp" to ahora)
+        )
+        raiz.updateChildren(cambios).addOnCompleteListener {
+            if (it.isSuccessful) onResultado(true, "Guardado en Firebase ($comando). No confirma ejecucion fisica en el Arduino Uno.")
+            else onResultado(false, "Firebase rechazo la orden o fallo la conexion.")
+        }
     }
 
     fun publicarTelemetria(
@@ -384,6 +354,10 @@ class FirebaseRepository {
         origen: String,
         onResultado: (Boolean) -> Unit
     ) {
+        if (origen.contains("Emisor", ignoreCase = true) || origen.contains("Simulador", ignoreCase = true)) {
+            onResultado(false)
+            return
+        }
         if (!estaAutenticado() || !SeguridadIso27400.tienePermisoPublicarTelemetria(rolSesionActual)) {
             onResultado(false)
             return
@@ -418,19 +392,28 @@ class FirebaseRepository {
             timestamp = ahora
         )
         historialLocal.add(0, eventoLocal)
-        for (obs in observadoresActualLocal) {
+        try {
+            localDb?.guardarUltimaTelemetria(nuevaTelemetria)
+            localDb?.guardarEventoHistorial(eventoLocal)
+            registrosSqlite = contarRegistrosSqlite()
+        } catch (_: Exception) {}
+        observadoresActualLocal.values.toList().forEach { obs ->
             obs(telemetriaLocal)
         }
-        for (obs in observadoresHistorialLocal) {
+        observadoresHistorialLocal.values.toList().forEach { obs ->
             obs(historialLocal.sortedByDescending { ev -> ev.timestamp })
         }
-        onResultado(true)
-
-        try {
-            refActual?.setValue(nuevaTelemetria)?.addOnSuccessListener {
-                refHistorial?.push()?.setValue(eventoLocal)
-            }
-        } catch (e: Exception) {}
+        val raiz = db?.getReference("cadena_frio")
+        if (raiz == null || !conectado) {
+            onResultado(false)
+            return
+        }
+        raiz.updateChildren(mapOf(
+            "actual/temperatura" to temp, "actual/puertaAbierta" to puertaAbierta,
+            "actual/estado" to nuevaTelemetria.estado, "actual/origen" to nuevaTelemetria.origen,
+            "actual/timestamp" to ahora, "actual/firmaIntegridad" to firma,
+            "historial/" + eventoLocal.id to eventoLocal
+        )).addOnCompleteListener { onResultado(it.isSuccessful) }
     }
 
     // Envia correo oficial de recuperacion de contrasena mediante Firebase Auth
@@ -560,7 +543,87 @@ class FirebaseRepository {
         } catch (e: Exception) {}
     }
 
+    var pendientes by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+    var registrosSqlite by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+    var conectadoFirebase by androidx.compose.runtime.mutableStateOf(false)
+        private set
+    private var conectado: Boolean
+        get() = conectadoFirebase
+        set(value) { conectadoFirebase = value }
+    private val cola = OfflineSyncBuffer(
+        siguiente = {
+            if (conectado && estaAutenticado() && auth?.currentUser?.email?.equals(emailSesionLocal, true) == true &&
+                SeguridadIso27400.tienePermisoPublicarTelemetria(rolSesionActual)) localDb?.siguiente() else null
+        },
+        confirmar = { id ->
+            localDb?.confirmar(id)
+            pendientes = localDb?.contarPendientesSync() ?: 0
+        },
+        enviar = { ev, fin ->
+            val destino = refHistorial?.child(ev.id)
+            if (destino == null) fin(false)
+            else destino.setValue(ev).addOnCompleteListener { fin(it.isSuccessful) }
+        }
+    )
+    private val conexion = object : ValueEventListener {
+        override fun onDataChange(snapshot: DataSnapshot) {
+            conectado = snapshot.value == true
+            if (conectado) sincronizar()
+        }
+        override fun onCancelled(error: DatabaseError) { conectado = false }
+    }
+    fun iniciarSync() { db?.getReference(".info/connected")?.addValueEventListener(conexion) }
+    fun detenerSync() {
+        db?.getReference(".info/connected")?.removeEventListener(conexion)
+        conectado = false
+    }
+    fun sincronizar() = cola.sincronizar()
+
+    fun recibirBluetooth(t: Telemetria): Boolean {
+        val base = localDb ?: return false
+        if (!estaAutenticado() || !SeguridadIso27400.tienePermisoPublicarTelemetria(rolSesionActual) ||
+            !SeguridadIso27400.esTemperaturaPlausible(t.temperatura)) return false
+        try {
+            base.encolar(t)
+            pendientes = base.contarPendientesSync()
+        } catch (_: android.database.SQLException) { return false }
+        telemetriaLocal = t
+        val evento = eventoDe(t)
+        historialLocal.removeAll { it.id == evento.id }
+        historialLocal.add(0, evento)
+        while (historialLocal.size > 100) historialLocal.removeAt(historialLocal.lastIndex)
+        registrosSqlite = contarRegistrosSqlite()
+        observadoresActualLocal.values.toList().forEach { it(t) }
+        observadoresHistorialLocal.values.toList().forEach { it(historialLocal.toList()) }
+        // El reenvio de pendientes solo escribe historial. No modifica ordenes ni actuadores.
+        if (conectado && auth?.currentUser?.email?.equals(emailSesionLocal, true) == true) {
+            refActual?.updateChildren(mapOf("temperatura" to t.temperatura, "puertaAbierta" to t.puertaAbierta,
+                "estado" to t.estado, "origen" to t.origen, "timestamp" to t.timestamp,
+                "firmaIntegridad" to t.firmaIntegridad))
+        }
+        sincronizar()
+        return true
+    }
+
+    fun contarRegistrosSqlite(): Int {
+        return try { localDb?.obtenerHistorial(100)?.size ?: historialLocal.size } catch (_: Exception) { historialLocal.size }
+    }
+
     init {
+        // Restaura datos retenidos en SQLite local al abrir la APK (incluso sin red)
+        try {
+            if (context != null) localDb?.importarColaAnterior(context)
+            pendientes = localDb?.contarPendientesSync() ?: 0
+            localDb?.obtenerUltimaTelemetria()?.let { telemetriaLocal = it }
+            val histGuardado = localDb?.obtenerHistorial(50).orEmpty()
+            if (histGuardado.isNotEmpty()) {
+                historialLocal.clear()
+                historialLocal.addAll(histGuardado)
+            }
+            registrosSqlite = contarRegistrosSqlite()
+        } catch (_: Exception) {}
         iniciarObservadorDirectorioCuentas()
     }
 }

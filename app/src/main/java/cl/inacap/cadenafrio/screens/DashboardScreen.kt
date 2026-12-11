@@ -27,6 +27,9 @@ import cl.inacap.cadenafrio.model.RolUsuario
 import cl.inacap.cadenafrio.model.Telemetria
 import cl.inacap.cadenafrio.security.SeguridadIso27400
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,19 +42,21 @@ fun DashboardScreen(
     onCerrarSesion: () -> Unit
 ) {
     val context = LocalContext.current
-    var telemetria by remember { mutableStateOf(Telemetria()) }
+    var telemetria by remember { mutableStateOf(Telemetria(timestamp = 0L)) }
     var historialReciente by remember { mutableStateOf<List<EventoHistorial>>(emptyList()) }
     var feedbackComando by remember { mutableStateOf<String?>(null) }
     var esErrorPermiso by remember { mutableStateOf(false) }
     var mostrarDialogoPassword by remember { mutableStateOf(false) }
     var ahoraMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val conectadoRed = remember { SeguridadIso27400.hayConexionRed(context) }
+    var conectadoRed by remember { mutableStateOf(SeguridadIso27400.hayConexionRed(context)) }
     val rol = repo.rolActual()
+    val formatoFecha = remember { SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault()) }
 
     LaunchedEffect(Unit) {
         while (true) {
             delay(1000L)
             ahoraMs = System.currentTimeMillis()
+            conectadoRed = SeguridadIso27400.hayConexionRed(context)
         }
     }
 
@@ -68,13 +73,26 @@ fun DashboardScreen(
         }
     }
 
-    val segSinSenal = ((ahoraMs - telemetria.timestamp) / 1000L).coerceAtLeast(0L)
+    val segSinSenal = if (telemetria.timestamp > 0L) ((ahoraMs - telemetria.timestamp) / 1000L).coerceAtLeast(0L) else 0L
+    val textoAntiguedad = when {
+        segSinSenal < 60L -> "${segSinSenal}s"
+        segSinSenal < 3600L -> "${segSinSenal / 60L}m ${segSinSenal % 60L}s"
+        else -> "${segSinSenal / 3600L}h ${(segSinSenal % 3600L) / 60L}m"
+    }
 
     val estadoActual = EstadoCadenaFrio.evaluar(telemetria.temperatura, telemetria.puertaAbierta)
     val integridadOk = SeguridadIso27400.verificarFirmaIntegridad(telemetria)
     val tramaReciente = SeguridadIso27400.esTramaReciente(telemetria.timestamp)
 
-    val colorTarjeta = when (estadoActual) {
+    val sinDatos = telemetria.timestamp <= 0L
+    val datoDesactualizado = !sinDatos && (segSinSenal > 60L || !repo.conectadoFirebase)
+    val fechaLectura = if (sinDatos) "Sin lecturas" else formatoFecha.format(Date(telemetria.timestamp))
+    val estadoConexionTexto = when {
+        repo.conectadoFirebase -> "Firebase en linea"
+        conectadoRed -> "Red activa (Firebase sin enlace)"
+        else -> "Sin conexion (Modo offline)"
+    }
+    val colorTarjeta = if (sinDatos) Color(0xFF546E7A) else when (estadoActual) {
         is EstadoCadenaFrio.Sobretemperatura,
         is EstadoCadenaFrio.FallaSensor -> Color(0xFFA8123B)
         is EstadoCadenaFrio.Congelamiento -> Color(0xFF1E64B7)
@@ -112,7 +130,7 @@ fun DashboardScreen(
                     Column {
                         Text("Monitor Cadena de Frio")
                         Text(
-                            text = "Rol: ${rol.etiqueta}",
+                            text = "Rol: ${rol.etiqueta} · v1.1 (Arduino Uno)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -191,10 +209,35 @@ fun DashboardScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Usuario: ${repo.usuarioActualEmail() ?: "Activo"} | Red: ${if (conectadoRed) "Wi-Fi TLS" else "Sin red"} | Senal: hace ${segSinSenal}s",
+                text = "Usuario: ${repo.usuarioActualEmail() ?: "Activo"} | $estadoConexionTexto",
                 style = MaterialTheme.typography.bodySmall,
-                color = if (segSinSenal > 20L) Color(0xFFE65100) else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (repo.conectadoFirebase) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFE65100)
             )
+            Text(
+                text = "Ultima lectura: $fechaLectura${if (!sinDatos) " (hace $textoAntiguedad)" else ""} | SQLite: ${repo.registrosSqlite} reg. | Pendientes: ${repo.pendientes}",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (datoDesactualizado) Color(0xFFE65100) else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (datoDesactualizado) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E0)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFE65100))
+                        Text(
+                            text = "Dato guardado no en vivo: lectura del $fechaLectura (hace $textoAntiguedad). No representa medicion actual.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFBF360C)
+                        )
+                    }
+                }
+            }
 
             // Tarjeta principal con el estado de la camara
             Card(
@@ -203,7 +246,7 @@ fun DashboardScreen(
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
                     Text(
-                        text = estadoActual.etiqueta,
+                        text = if (sinDatos) "SIN LECTURAS" else estadoActual.etiqueta,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = colorTexto
@@ -216,7 +259,7 @@ fun DashboardScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = if (integridadOk && tramaReciente) {
+                        text = if (sinDatos) "Esperando al dispositivo" else if (integridadOk && tramaReciente) {
                             "Firma HMAC-SHA256 verificada (${telemetria.firmaIntegridad.take(8)})"
                         } else {
                             "Firma HMAC-SHA256: lectura externa"
@@ -240,7 +283,7 @@ fun DashboardScreen(
                         Icon(Icons.Default.Thermostat, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Text("Temperatura", style = MaterialTheme.typography.labelMedium)
                         Text(
-                            text = String.format("%.1f °C", telemetria.temperatura),
+                            text = if (sinDatos) "--" else String.format("%.1f °C", telemetria.temperatura),
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -256,12 +299,12 @@ fun DashboardScreen(
                         Icon(Icons.Default.DoorFront, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Text("Compuerta", style = MaterialTheme.typography.labelMedium)
                         Text(
-                            text = if (telemetria.puertaAbierta) "ABIERTA" else "CERRADA",
+                            text = if (sinDatos) "--" else if (telemetria.puertaAbierta) "ABIERTA" else "CERRADA",
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             color = if (telemetria.puertaAbierta) Color(0xFFE65100) else Color(0xFF1B5E20)
                         )
-                        Text("Sensor Reed / D2", style = MaterialTheme.typography.bodySmall)
+                        Text("Pulsador puerta / Pin D2", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -343,6 +386,12 @@ fun DashboardScreen(
                     Text("Eco")
                 }
             }
+
+            Text(
+                text = "Comandos reales del firmware Arduino Uno (nodo_fisico_bt_usb.ino). En nube se guarda en Firebase; la orden directa local se envia en Bluetooth.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             // Grafico nativo de tendencia termica (banda segura 2.0 - 8.0 C)
             if (historialReciente.size >= 2) {
@@ -492,7 +541,7 @@ private fun DialogoCambiarPassword(
                 OutlinedTextField(
                     value = nueva,
                     onValueChange = { nueva = it; errorModal = null },
-                    label = { Text("Nueva contrasena (min. 6)") },
+                    label = { Text("Nueva contrasena (min. 8)") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true
                 )

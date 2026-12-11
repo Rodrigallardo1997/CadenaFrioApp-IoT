@@ -153,11 +153,11 @@ object SeguridadIso27400 {
         return String.format("%02X", xorVal and 0xFF)
     }
 
-    // Verifica trama serial con checksum opcional ("T:5.2,P:0*XX"). Devuelve el cuerpo limpio o null si esta corrupta
+    // Verifica trama serial con checksum obligatorio ("T:5.2,P:0*XX"). Devuelve el cuerpo limpio o null si esta corrupta
     fun verificarTramaSerialSegura(trama: String): String? {
         val limpia = trama.trim()
         val idxAsterisco = limpia.indexOf('*')
-        if (idxAsterisco == -1) return limpia
+        if (idxAsterisco <= 0) return null
 
         val cuerpo = limpia.substring(0, idxAsterisco)
         val checksumRecibido = limpia.substring(idxAsterisco + 1).trim()
@@ -197,7 +197,7 @@ object SeguridadIso27400 {
         return diferencia <= VENTANA_ANTI_REPLAY_MS
     }
 
-    // El sensor TMP36 mide fisicamente entre -40 y 125 grados
+    // Rango fisico plausible para lectura de temperatura (-40 a 125 C)
     fun esTemperaturaPlausible(temp: Double): Boolean {
         return !temp.isNaN() &&
             !temp.isInfinite() &&
@@ -205,6 +205,7 @@ object SeguridadIso27400 {
             temp <= EstadoCadenaFrio.TEMP_MAX_FISICA
     }
 
+    // Solo comandos realmente implementados en nodo_fisico_bt_usb.ino (Arduino Uno + HC-05)
     fun esComandoValido(comando: String): Boolean {
         return comando == "CMD:SILENCIO" ||
             comando == "CMD:AUTO" ||

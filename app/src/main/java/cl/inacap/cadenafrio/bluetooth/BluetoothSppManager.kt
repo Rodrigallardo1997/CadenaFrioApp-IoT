@@ -21,7 +21,7 @@ import java.io.InputStreamReader
 import java.io.OutputStream
 import java.util.UUID
 
-// Manejo de conexion Bluetooth clasica (HC-05 / ESP32)
+// Manejo de conexion Bluetooth clasica SPP (Arduino Uno + HC-05)
 class BluetoothSppManager(context: Context) {
 
     private val bluetoothManager =
@@ -138,7 +138,7 @@ class BluetoothSppManager(context: Context) {
         }
     }
 
-    // Lee el formato "T:5.2,P:0*XX" (o "T:5.2,P:0") que manda el Arduino por Serial
+    // Lee el formato "T:5.2,P:0*XX" que manda el Arduino por Serial
     private fun parsearTramaSerial(trama: String, origen: String): Telemetria? {
         val limpia = SeguridadIso27400.verificarTramaSerialSegura(trama) ?: return null
         val idxT = limpia.indexOf("T:")

@@ -34,8 +34,12 @@ private val PaletaCadenaFrio = lightColorScheme(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val repo = FirebaseRepository()
+        val repo = FirebaseRepository(applicationContext)
         setContent {
+            androidx.compose.runtime.DisposableEffect(repo) {
+                repo.iniciarSync()
+                onDispose { repo.detenerSync() }
+            }
             MaterialTheme(colorScheme = PaletaCadenaFrio) {
                 Surface(color = MaterialTheme.colorScheme.background) {
                     NavigatorHostController(repo = repo)
